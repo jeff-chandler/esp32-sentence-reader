@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Build with ESP-IDF v5.4.4
         uses: espressif/esp-idf-ci-action@v1
@@ -27,7 +27,7 @@ jobs:
           path: "."
 
       - name: Upload firmware binary
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: firmware-${{ github.sha }}
           path: build/*.bin
