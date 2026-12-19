@@ -1,0 +1,6 @@
+## Arduino-ESP32 as an ESP-IDF component.
+## 3.2.1 is the release built for ESP-IDF 5.4 (idf requirement >=5.3,<5.5).
+## The component manager downloads it (and its dependencies) from the
+## Espressif component registry on first build.
+dependencies:
+  espressif/arduino-esp32: "==3.3.13"

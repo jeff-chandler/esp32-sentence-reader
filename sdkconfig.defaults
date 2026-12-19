@@ -1,0 +1,53 @@
+# ESP32 Sentence-of-the-Day Reader (ESP-IDF) — sdkconfig defaults
+# Target: original ESP32 (CYD ESP32-2432S028R). Display-only reader:
+# no Bluetooth, no keyboard, no speaker — so Bluetooth is NOT
+# enabled at all (unlike the typing trainer, which needs Classic BT).
+
+# --- Arduino as an ESP-IDF component: compile all Arduino libraries ---
+CONFIG_ARDUINO_SELECTIVE_COMPILATION=n
+CONFIG_ARDUINO_VARIANT="esp32"
+# Without this, Arduino-as-component does NOT implement app_main()
+# (cores/esp32/main.cpp is guarded by CONFIG_AUTOSTART_ARDUINO) and the
+# link fails with "undefined reference to `app_main'".
+CONFIG_AUTOSTART_ARDUINO=y
+
+# --- mbedTLS: PSK key exchange (needed for WiFiClientSecure) --------
+# Arduino's NetworkClientSecure (ssl_client.cpp) compiles its ssl_*
+# functions ONLY if a PSK key exchange is enabled — without this the
+# build links fine until the final link, which fails with undefined
+# references to ssl_init / start_ssl_client / stop_ssl_socket etc.
+# (Arduino's own #warning in ssl_client.cpp says to enable the
+# pre-shared-key ciphersuites.) The typing trainer never hit this
+# because its default build does not link WiFiClientSecure.
+# DHE-PSK / ECDHE-PSK / RSA-PSK default to y once PSK_MODES is on.
+CONFIG_MBEDTLS_PSK_MODES=y
+CONFIG_MBEDTLS_KEY_EXCHANGE_PSK=y
+
+# --- Flash / partitions ---
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# --- Misc ---
+CONFIG_LOG_DEFAULT_LEVEL_INFO=y
+# Arduino core requires a 1000 Hz FreeRTOS tick (IDF default is 100).
+CONFIG_FREERTOS_HZ=1000
+
+# --- I2C driver conflict (boot-loop fix, found on hardware 2026-11-29) ---
+# Arduino-ESP32 3.3 links BOTH the legacy I2C driver and the new
+# driver_ng, and ESP-IDF 5.4 aborts at boot in check_i2c_driver_conflict
+# ("CONFLICT! driver_ng is not allowed to be used with this old driver",
+# during do_global_ctors, before setup() runs) unless this is set.
+# Documented fix: CONFIG_I2C_SKIP_LEGACY_CONFLICT_CHECK=y.
+# Our code uses no I2C at all — this only skips the false-positive check.
+CONFIG_I2C_SKIP_LEGACY_CONFLICT_CHECK=y
+
+# --- WiFi IRAM (runtime WiFi setup fix, 2026-12-18) ---
+# The setup access point + web form (wifi_config.h) pushed the
+# typing trainer 3,580 bytes over the IRAM limit. Moving WiFi code
+# out of IRAM into flash frees far more than that; WiFi here only
+# fetches a sentence at boot, so the speed cost does not matter.
+CONFIG_ESP_WIFI_IRAM_OPT=n
+CONFIG_ESP_WIFI_RX_IRAM_OPT=n
+CONFIG_ESP32_WIFI_IRAM_OPT=n
+CONFIG_ESP32_WIFI_RX_IRAM_OPT=n

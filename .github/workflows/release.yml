@@ -1,0 +1,53 @@
+# Drop into .github/workflows/release.yml in either ESP32 repo.
+# Same file works for both: ESP-IDF v5.4.4, target esp32 (CYD ESP32-2432S028R).
+# Push a tag like v1.0.0 and it builds the firmware and publishes a
+# GitHub Release with the binaries attached.
+name: Release firmware
+
+"on":
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build with ESP-IDF v5.4.4
+        uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v5.4.4
+          target: esp32
+          path: "."
+
+      - name: Collect firmware binaries
+        run: |
+          mkdir -p dist
+          # build/ also contains ota_data_initial.bin — pick the app image only.
+          app_bin=$(find build -maxdepth 1 -name '*.bin' ! -name 'ota_data_initial.bin')
+          test -n "$app_bin" && test "$(echo "$app_bin" | wc -l)" -eq 1
+          cp "$app_bin" "dist/${{ github.event.repository.name }}-${{ github.ref_name }}.bin"
+          cp build/bootloader/bootloader.bin dist/bootloader.bin
+          cp build/partition_table/partition-table.bin dist/partition-table.bin
+          ls -lh dist
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
+          body: |
+            Firmware build for `${{ github.ref_name }}` (ESP-IDF v5.4.4, target esp32).
+
+            Flash all three files, e.g.:
+            `esptool --chip esp32 -p /dev/ttyUSB0 write-flash 0x1000 bootloader.bin 0x8000 partition-table.bin 0x10000 ${{ github.event.repository.name }}-${{ github.ref_name }}.bin`
+
+            No WiFi credentials are compiled in. On first boot the board
+            starts a setup WiFi network (see the screen) — join it with a
+            phone, open http://192.168.4.1, and enter your home WiFi.

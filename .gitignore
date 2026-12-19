@@ -1,0 +1,12 @@
+# ESP-IDF build output
+build/
+managed_components/
+sdkconfig
+sdkconfig.old
+
+# Binaries
+*.bin
+
+# Editor / OS
+.vscode/
+.DS_Store
