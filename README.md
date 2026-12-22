@@ -206,4 +206,9 @@ are not committed.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+GNU General Public License v3.0 — see [LICENSE](LICENSE).
+
+This project vendors and links ESP8266Audio, which is GPLv3, so
+the project as a whole is distributed under GPL-3.0. Vendored
+components under `components/` retain their own license notices
+in their source files.
