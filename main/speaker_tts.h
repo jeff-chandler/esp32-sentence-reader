@@ -13,8 +13,10 @@
 //   only. The CYD amp is on GPIO26 = DAC CH1. The vendored
 //   ESP8266Audio in components/ESP8266Audio is already patched:
 //   AudioOutputInternalDAC.h uses DAC_CHANNEL_MASK_CH1 for mono and
-//   DAC_CHANNEL_MASK_ALL for stereo. The code below also calls
-//   SetChannels(2) so both DACs get audio. If you hear nothing,
+//   DAC_CHANNEL_MASK_ALL for stereo. The code below calls
+//   SetChannels(1) (mono): the patch then drives only CH1/GPIO26,
+//   leaving GPIO25 alone — GPIO25 is the touchscreen clock, and
+//   stereo would claim it for DAC CH0. If you hear nothing,
 //   these are the first two things to check.
 //
 // Chunking (why two files exist):
@@ -137,9 +139,10 @@ static void ttsPlayMp3(const char *path) {
   AudioFileSourceLittleFS *file = new AudioFileSourceLittleFS(path);
   AudioOutputInternalDAC *out = new AudioOutputInternalDAC();
   AudioGeneratorMP3 *mp3 = new AudioGeneratorMP3();
-  // Stereo so GPIO26 (DAC CH1, the CYD amp) gets audio too; the
-  // vendored AudioOutputInternalDAC.h is also patched to CH1.
-  out->SetChannels(2);
+  // Mono on purpose: the patched driver drives only DAC CH1
+  // (GPIO26, the CYD amp). Stereo would also claim GPIO25
+  // (DAC CH0), which is the touchscreen clock.
+  out->SetChannels(1);
   if (mp3->begin(file, out)) {
     while (mp3->isRunning()) {
       if (!mp3->loop()) mp3->stop();

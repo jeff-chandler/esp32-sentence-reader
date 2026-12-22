@@ -86,8 +86,12 @@ static const char *WIFI_PASS = "";
 #if USE_SPEAKER_TTS
 #include "speaker_tts.h"
 #endif
-static const long GMT_OFFSET_SEC = -5 * 3600;  // EST; adjust for your zone
-static const int DAYLIGHT_OFFSET_SEC = 3600;
+// POSIX timezone with US DST rules (EST5EDT: DST from the second
+// Sunday in March to the first Sunday in November). configTime()
+// with fixed offsets builds a TZ string with no transition rules,
+// so DST handling would be up to newlib defaults. Adjust for
+// your zone.
+static const char *TIME_ZONE = "EST5EDT,M3.2.0,M11.1.0";
 static const char *USER_AGENT =
     "ESP32-Sentence-Reader/1.0 (hobby project)";
 
@@ -245,7 +249,39 @@ static String sanitizeAscii(const String &in) {
     int extra = (c >= 0xF0) ? 3 : (c >= 0xE0) ? 2 : (c >= 0xC0) ? 1 : 0;
     i += (size_t)extra;
   }
-  return out;
+  // Drop parenthesized groups with no letters left in them —
+  // Wikipedia pronunciation guides like "(/.../)" lose their IPA
+  // characters above and would otherwise show/speak as junk.
+  String cleaned;
+  cleaned.reserve(out.length());
+  for (size_t i = 0; i < out.length(); i++) {
+    if (out[i] == '(') {
+      int close = out.indexOf(')', i);
+      if (close > (int)i) {
+        bool hasLetter = false;
+        for (int j = i + 1; j < close; j++) {
+          char c = out[j];
+          if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) {
+            hasLetter = true;
+            break;
+          }
+        }
+        if (!hasLetter) { i = (size_t)close; continue; }
+      }
+    }
+    cleaned += out[i];
+  }
+  // Collapse the double spaces a removed group can leave behind.
+  String result;
+  result.reserve(cleaned.length());
+  bool lastSpace = false;
+  for (size_t i = 0; i < cleaned.length(); i++) {
+    bool space = cleaned[i] == ' ';
+    if (space && lastSpace) continue;
+    result += cleaned[i];
+    lastSpace = space;
+  }
+  return result;
 }
 
 // Split a Wikipedia extract into its sentences: a sentence ends at
@@ -651,7 +687,7 @@ void setup() {
 
   // True calendar date for the daily topic (day-of-year % 5).
   if (wifiOk) {
-    configTime(GMT_OFFSET_SEC, DAYLIGHT_OFFSET_SEC, "pool.ntp.org");
+    configTzTime(TIME_ZONE, "pool.ntp.org");
     struct tm tm;
     if (getLocalTime(&tm, 5000)) {
       todayYday = tm.tm_yday;
@@ -712,6 +748,10 @@ void loop() {
       speakCurrentSentence();
       drawScreen();
     } else {
+      // Topic exhausted: wrap its saved cursor back to 0 so the
+      // next visit starts at sentence #1 instead of parking on
+      // the last sentence.
+      prefs.putInt(sentenceIndexKey(currentTopic).c_str(), 0);
       int next = (currentTopic + 1) % TOPIC_COUNT;
       Serial.printf("Tap at %d,%d — %s exhausted, next topic %d (%s)\n",
                     x, y, TOPICS[currentTopic].label, next, TOPICS[next].label);

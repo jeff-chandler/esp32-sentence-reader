@@ -10,7 +10,7 @@ No keyboard, no Bluetooth, no apps — just one sentence at a time.
 
 ![ESP32](https://img.shields.io/badge/ESP32-ESP--IDF%205.4.4-blue)
 ![Arduino](https://img.shields.io/badge/Arduino-3.3.13-green)
-![License](https://img.shields.io/badge/license-MIT-lightgrey)
+![License](https://img.shields.io/badge/license-GPL--3.0-blue)
 
 ## What it does
 
@@ -96,7 +96,8 @@ Other settings live at the top of `main/main.cpp`:
 static const int AGE_GROUP = 1;     // 0 = 5-7, 1 = 8-10, 2 = 11+
 ```
 
-- `GMT_OFFSET_SEC` in the same block sets the timezone (default -5h,
+- `TIME_ZONE` in the same block sets the timezone as a POSIX TZ
+  string with DST rules (default `EST5EDT,M3.2.0,M11.1.0`,
   US Eastern); adjust for yours.
 - The `WIFI_SSID` / `WIFI_PASS` constants remain only as an override
   for local builds; leave them empty in anything you publish.
@@ -142,7 +143,7 @@ release zip for the exact command):
 esptool --chip esp32 --port /dev/ttyUSB0 --baud 460800 write-flash \
   --flash-mode dio --flash-size 4MB --flash-freq 40m \
   0x1000 bootloader.bin 0x8000 partition-table.bin \
-  0xe000 ota_data_initial.bin 0x10000 sentence-reader-idf.bin
+  0x10000 esp32-sentence-reader-v1.0.0.bin
 ```
 
 To watch the serial log (it prints the date, topic, sentence count
