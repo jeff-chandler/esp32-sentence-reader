@@ -118,16 +118,10 @@ static bool ttsDownloadChunk(const String &text, const char *path) {
   if (code != 200) { http.end(); return false; }
   File f = LittleFS.open(path, "w");
   if (!f) { http.end(); return false; }
-  WiFiClient *stream = http.getStreamPtr();
-  uint8_t buf[512];
-  size_t total = 0;
-  while (http.connected() && (stream->available() || total == 0)) {
-    int n = stream->readBytes(buf, sizeof(buf));
-    if (n <= 0) break;
-    f.write(buf, n);
-    total += n;
-    if (total > 200000) break;  // sanity cap
-  }
+  // writeToStream follows Content-Length / chunked encoding, so a
+  // momentarily empty socket buffer cannot cut the MP3 short.
+  int written = http.writeToStream(&f);
+  size_t total = written > 0 ? (size_t)written : 0;
   f.close();
   http.end();
   Serial.printf("  saved %u bytes to %s\n", (unsigned)total, path);

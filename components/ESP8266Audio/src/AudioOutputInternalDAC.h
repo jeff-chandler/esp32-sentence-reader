@@ -49,13 +49,15 @@ class AudioOutputInternalDAC : public AudioOutput {
         static_assert(0, "AudioOutputInternalDAC: Unsupported Target " CONFIG_IDF_TARGET);
 #endif
 
-        pinMode(dac_1_gpio, OUTPUT);
-        digitalWrite(dac_1_gpio, LOW);
-
+        // Patched for the CYD: mono uses DAC CH1 (GPIO26, the amp), so
+        // mono must hold GPIO26 low. GPIO25 is the touchscreen clock and
+        // is only touched in stereo mode.
         if (channels == 2) {
-            pinMode(dac_2_gpio, OUTPUT);
-            digitalWrite(dac_2_gpio, LOW);
+            pinMode(dac_1_gpio, OUTPUT);
+            digitalWrite(dac_1_gpio, LOW);
         }
+        pinMode(dac_2_gpio, OUTPUT);
+        digitalWrite(dac_2_gpio, LOW);
     }
 
     void dac_write(uint8_t* samples, uint16_t count) {

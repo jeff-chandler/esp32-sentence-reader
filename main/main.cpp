@@ -249,7 +249,8 @@ static String sanitizeAscii(const String &in) {
     int extra = (c >= 0xF0) ? 3 : (c >= 0xE0) ? 2 : (c >= 0xC0) ? 1 : 0;
     i += (size_t)extra;
   }
-  // Drop parenthesized groups with no letters left in them —
+  // Drop parenthesized groups with no letters left in them, or that
+  // contain a '/' (IPA leftovers) —
   // Wikipedia pronunciation guides like "(/.../)" lose their IPA
   // characters above and would otherwise show/speak as junk.
   String cleaned;
@@ -258,15 +259,15 @@ static String sanitizeAscii(const String &in) {
     if (out[i] == '(') {
       int close = out.indexOf(')', i);
       if (close > (int)i) {
-        bool hasLetter = false;
+        bool hasLetter = false, hasSlash = false;
         for (int j = i + 1; j < close; j++) {
           char c = out[j];
-          if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) {
-            hasLetter = true;
-            break;
-          }
+          if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) hasLetter = true;
+          if (c == '/') hasSlash = true;
         }
-        if (!hasLetter) { i = (size_t)close; continue; }
+        // Also drop groups containing '/': IPA like "(/kaet/)" keeps
+        // its ASCII letters after non-ASCII removal ("(/kt/)").
+        if (!hasLetter || hasSlash) { i = (size_t)close; continue; }
       }
     }
     cleaned += out[i];
@@ -481,6 +482,15 @@ static void loadTopic(int idx, bool isDailyTopic) {
   currentSentences = list;
   sentenceSrc = src;
   int saved = prefs.getInt(sentenceIndexKey(idx).c_str(), 0);
+  // First boot of a new day: today's topic starts at sentence #1, so
+  // the "sentence of the day" really is the first one. Later reboots
+  // the same day resume where the child left off.
+  if (isDailyTopic && todayYday >= 0 &&
+      prefs.getInt("cursor_yday", -1) != todayYday) {
+    saved = 0;
+    prefs.putInt(sentenceIndexKey(idx).c_str(), 0);
+    prefs.putInt("cursor_yday", todayYday);
+  }
   if (saved < 0) saved = 0;
   if (saved >= (int)currentSentences.size()) saved = (int)currentSentences.size() - 1;
   currentSentenceIdx = saved;
