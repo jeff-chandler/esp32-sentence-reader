@@ -500,11 +500,41 @@ static void loadTopic(int idx, bool isDailyTopic) {
 }
 
 // ---- speaking ------------------------------------------------------------
-// Speak the sentence currently on screen. Called after drawScreen()
-// so the display is already up; the caller redraws afterwards so the
-// status line picks up the outcome ("spoken" / "silent"). With no
-// WiFi or a failed TTS download this is a silent no-op (besides the
-// log) — the display never waits for audio.
+// Speech runs in a background task (core 0) so loop() keeps polling
+// the touchscreen while a sentence downloads and plays. A tap
+// interrupts the current speech (ttsAbortRequested) and queues the
+// new sentence; only the newest queued sentence is kept. The task
+// reports back through speechFinished/speechResult and loop()
+// updates just the status line — no full-screen redraw, no flicker.
+// ttsState: 0 = off, 1 = spoken, 2 = silent, 3 = speaking.
+#if USE_SPEAKER_TTS
+static QueueHandle_t speechQueue = nullptr;  // holds String*
+static volatile bool speechFinished = false;
+static volatile int speechResult = 2;
+
+static void speechTask(void *param) {
+  (void)param;
+  String *text = nullptr;
+  for (;;) {
+    if (xQueueReceive(speechQueue, &text, portMAX_DELAY) == pdTRUE) {
+      ttsAbortRequested = false;
+      bool ok = ttsDownloadAndPlay(*text);
+      delete text;
+      text = nullptr;
+      // If a tap interrupted us, the newer sentence is already
+      // queued and owns the status line — don't overwrite it.
+      if (!ttsAbortRequested) {
+        speechResult = ok ? 1 : 2;
+        speechFinished = true;
+      }
+    }
+  }
+}
+#endif
+
+// Queue the sentence currently on screen for speaking. Returns
+// immediately; the caller draws the screen (status shows
+// "speaking...") and loop() updates the status when done.
 static void speakCurrentSentence() {
 #if USE_SPEAKER_TTS
   if (!wifiOk) {
@@ -512,7 +542,18 @@ static void speakCurrentSentence() {
     Serial.println("No WiFi — sentence shown silently");
     return;
   }
-  ttsState = ttsDownloadAndPlay(sentence) ? 1 : 2;
+  if (!speechQueue) {
+    speechQueue = xQueueCreate(1, sizeof(String *));
+    // 16 KB stack: TLS handshake + MP3 decode in this task.
+    xTaskCreatePinnedToCore(speechTask, "speech", 16384, nullptr, 1,
+                            nullptr, 0);
+  }
+  ttsAbortRequested = true;  // interrupt whatever is playing
+  String *stale = nullptr;
+  if (xQueueReceive(speechQueue, &stale, 0) == pdTRUE) delete stale;
+  String *text = new String(sentence);
+  if (xQueueSend(speechQueue, &text, 0) != pdTRUE) delete text;
+  ttsState = 3;
 #else
   ttsState = 0;
 #endif
@@ -558,6 +599,25 @@ static int sentenceTextSize() {
   return 2;
 }
 
+// Status line only (y 206), so loop() can update spoken/silent
+// when background speech finishes without a full-screen redraw.
+static void drawStatusLine() {
+  tft.fillRect(0, 204, 320, 12, TFT_BLACK);
+  tft.setTextSize(1);
+  tft.setTextColor(TFT_YELLOW, TFT_BLACK);
+  tft.setCursor(8, 206);
+  if (sentenceSrc == SRC_LIVE) tft.print("Live from Wikipedia");
+  else if (sentenceSrc == SRC_CACHED) tft.print("Saved from earlier today");
+  else tft.print("Offline - showing saved sentence");
+#if USE_SPEAKER_TTS
+  if (ttsState == 1) tft.print(" - spoken");
+  else if (ttsState == 2) tft.print(" - silent");
+  else if (ttsState == 3) tft.print(" - speaking...");
+#else
+  tft.print(" - speech off");
+#endif
+}
+
 static void drawScreen() {
   const Topic &t = TOPICS[currentTopic];
   const AgeSetting &age = AGE_SETTINGS[ageGroup];
@@ -585,18 +645,7 @@ static void drawScreen() {
   if (sz == 3) drawWrapped(sentence, 8, 56, 3, 16, 27, 5);
   else drawWrapped(sentence, 8, 56, 2, 25, 18, 8);
   // Status line.
-  tft.setTextSize(1);
-  tft.setTextColor(TFT_YELLOW, TFT_BLACK);
-  tft.setCursor(8, 206);
-  if (sentenceSrc == SRC_LIVE) tft.print("Live from Wikipedia");
-  else if (sentenceSrc == SRC_CACHED) tft.print("Saved from earlier today");
-  else tft.print("Offline - showing saved sentence");
-#if USE_SPEAKER_TTS
-  if (ttsState == 1) tft.print(" - spoken");
-  else if (ttsState == 2) tft.print(" - silent");
-#else
-  tft.print(" - speech off");
-#endif
+  drawStatusLine();
   // Footer: source + tap hint.
   tft.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
   tft.setCursor(8, 220);
@@ -721,11 +770,10 @@ void setup() {
 
   dailyTopic = todayYday % TOPIC_COUNT;
   loadTopic(dailyTopic, true);
-  drawScreen();
   Serial.printf("Showing topic %d (%s), source %d\n",
                 dailyTopic, TOPICS[dailyTopic].label, (int)sentenceSrc);
-  // Speak the daily sentence, then redraw so the status line shows
-  // "spoken" or "silent". The screen already shows the sentence.
+  // Queue the daily sentence for background speech; loop() updates
+  // the status line when it finishes.
   speakCurrentSentence();
   drawScreen();
 }
@@ -733,14 +781,24 @@ void setup() {
 void loop() {
   // Tap = next sentence (sentences first, topics second). There is
   // no age button any more — the age group is fixed by AGE_GROUP.
-  // Poll the XPT2046; debounce 1 s so one press is one action even
-  // while the finger is still down.
+  // Poll the XPT2046; debounce 300 ms so one press is one action
+  // even while the finger is still down. Speech runs in its own
+  // task, so taps register (and interrupt speech) at any time.
   static unsigned long lastTapMs = 0;
   static bool wasTouching = false;
+#if USE_SPEAKER_TTS
+  if (speechFinished) {
+    speechFinished = false;
+    if (ttsState == 3) {
+      ttsState = speechResult;
+      drawStatusLine();
+    }
+  }
+#endif
   int16_t x = 0, y = 0;
   uint_fast8_t n = tft.getTouch(&x, &y);
   bool touching = (n > 0);
-  if (touching && !wasTouching && millis() - lastTapMs > 1000) {
+  if (touching && !wasTouching && millis() - lastTapMs > 300) {
     lastTapMs = millis();
     // Tap = next SENTENCE, not next topic: sentences first, topics
     // second — every tap is a new sentence. If the current topic
@@ -754,7 +812,6 @@ void loop() {
       sentence = currentSentences[currentSentenceIdx];
       Serial.printf("Tap at %d,%d — %s sentence #%d\n",
                     x, y, TOPICS[currentTopic].label, currentSentenceIdx);
-      drawScreen();
       speakCurrentSentence();
       drawScreen();
     } else {
@@ -767,7 +824,6 @@ void loop() {
                     x, y, TOPICS[currentTopic].label, next, TOPICS[next].label);
       drawMessage("Looking up", TOPICS[next].label);
       loadTopic(next, false);
-      drawScreen();
       speakCurrentSentence();
       drawScreen();
     }

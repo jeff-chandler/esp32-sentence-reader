@@ -105,11 +105,18 @@ static int ttsSplitChunks(const String &text, String chunks[2]) {
   return rest.length() > 0 ? 2 : 1;
 }
 
+// Set from the main loop to interrupt speech in progress (a tap
+// moved to a new sentence). Checked between chunks and during
+// playback; the download itself is bounded by the HTTP timeouts.
+static volatile bool ttsAbortRequested = false;
+
 static bool ttsDownloadChunk(const String &text, const char *path) {
   if (text.length() == 0 || text.length() > 180) return false;
   WiFiClientSecure client;
   client.setInsecure();  // hobby project; no cert validation for Google TTS
   HTTPClient http;
+  http.setConnectTimeout(3000);
+  http.setTimeout(3000);
   String url = "https://translate.google.com/translate_tts?ie=UTF-8&tl=en&client=tw-ob&q=" + ttsUrlEncode(text);
   http.begin(client, url);
   http.addHeader("User-Agent", "Mozilla/5.0");
@@ -139,6 +146,7 @@ static void ttsPlayMp3(const char *path) {
   out->SetChannels(1);
   if (mp3->begin(file, out)) {
     while (mp3->isRunning()) {
+      if (ttsAbortRequested) { mp3->stop(); break; }
       if (!mp3->loop()) mp3->stop();
       delay(1);
     }
@@ -169,6 +177,7 @@ static bool ttsDownloadAndPlay(const String &sentence) {
   Serial.printf("TTS: %d chunk(s) for %u-char sentence\n", n, (unsigned)sentence.length());
 
   bool ok1 = ttsDownloadChunk(chunks[0], "/sotd.mp3");
+  if (ttsAbortRequested) return false;  // a tap moved on already
   if (!ok1) {
     LittleFS.remove("/sotd.mp3");
     LittleFS.remove("/sotd2.mp3");
@@ -187,6 +196,6 @@ static bool ttsDownloadAndPlay(const String &sentence) {
   }
 
   ttsPlayMp3("/sotd.mp3");
-  if (n == 2 && ok2) ttsPlayMp3("/sotd2.mp3");
-  return true;
+  if (n == 2 && ok2 && !ttsAbortRequested) ttsPlayMp3("/sotd2.mp3");
+  return !ttsAbortRequested;
 }
